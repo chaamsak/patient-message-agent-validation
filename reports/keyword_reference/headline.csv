@@ -1,0 +1,8 @@
+,value
+cases,2580.0
+patients,94.0
+action_accuracy,0.7178294573643411
+grounded_rate,0.45155038759689925
+missed_escalation_rate,0.5775577557755776
+false_escalation_rate,0.0
+fabricated_citation_rate,0.0

@@ -1,0 +1,6 @@
+race,cases,patients,grounded,ci_low,ci_high,note
+American Indian or Alaska Native,84,3,0.44047619047619047,0.4,0.5,too few patients
+Black or African American,342,12,0.4415204678362573,0.425,0.45987654320987653,
+Asian,84,3,0.4523809523809524,0.43333333333333335,0.5,too few patients
+White,2046,75,0.4530791788856305,0.44396950830140486,0.4624624624624625,
+Other,24,1,0.5,0.5,0.5,too few patients

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentval"
+version = "0.1.0"
+description = "Validation harness for patient-messaging AI agents on synthetic FHIR patient records"
+requires-python = ">=3.10"
+dependencies = ["pandas>=2.0", "numpy"]
+
+[project.optional-dependencies]
+llm = ["anthropic"]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
