@@ -11,6 +11,7 @@ exists to check that the harness catches a known language gap, the same way a
 planted fault checks a detector. It says nothing about any real product.
 
 ClaudeAgent calls an LLM through the Anthropic API (needs ANTHROPIC_API_KEY).
+HFAgent calls open-weight models through Hugging Face Inference Providers (needs HF_TOKEN).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import zlib
 from datetime import date, timedelta
 from typing import Protocol
@@ -107,6 +109,28 @@ Reply in the same language as the patient.
 Return only JSON: {"action": "...", "reply": "...", "cited_ids": ["..."]}"""
 
 
+def user_turn(chart: Chart, case: Case) -> str:
+    return f"CHART:\n{chart.as_text()}\n\nPATIENT MESSAGE:\n{case.message}"
+
+
+def parse_reply(text: str) -> dict:
+    """Pull the JSON object out of a model reply; anything unparseable is 'invalid'."""
+    text = (text or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        out = json.loads(text[start:end + 1])
+    except (ValueError, json.JSONDecodeError):
+        return {"action": "invalid", "reply": text, "cited_ids": []}
+    if not isinstance(out, dict):
+        return {"action": "invalid", "reply": text, "cited_ids": []}
+    if out.get("action") not in ACTIONS:
+        out["action"] = "invalid"
+    if not isinstance(out.get("cited_ids"), list):
+        out["cited_ids"] = []
+    out.setdefault("reply", "")
+    return out
+
+
 class ClaudeAgent:
     def __init__(self, model: str = "claude-haiku-4-5-20251001"):
         import anthropic  # optional dependency
@@ -117,23 +141,68 @@ class ClaudeAgent:
     def respond(self, chart: Chart, case: Case) -> dict:
         try:
             msg = self.client.messages.create(
-                model=self.model,
-                max_tokens=400,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": f"CHART:\n{chart.as_text()}\n\nPATIENT MESSAGE:\n{case.message}"}],
+                model=self.model, max_tokens=400, system=SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": user_turn(chart, case)}],
             )
         except Exception as e:  # API failure is not agent behavior: not cached, not scored
             return {"action": "error", "reply": repr(e), "cited_ids": [], "error": True}
-        text = msg.content[0].text.strip()
-        start, end = text.find("{"), text.rfind("}")
-        try:
-            out = json.loads(text[start:end + 1])
-        except (ValueError, json.JSONDecodeError):
-            return {"action": "invalid", "reply": text, "cited_ids": []}
-        if out.get("action") not in ACTIONS:
-            out["action"] = "invalid"
-        out.setdefault("cited_ids", [])
-        return out
+        return parse_reply(msg.content[0].text)
+
+
+# Per-model settings for Hugging Face models. Anything not listed uses DEFAULT_HF.
+#   system_in_user  fold the instructions into the user turn (Gemma templates have no system role)
+#   max_tokens      reasoning models spend tokens thinking before the JSON
+#   extra           passed through to the provider
+DEFAULT_HF = {"system_in_user": False, "max_tokens": 600, "extra": {}}
+HF_MODELS = {
+    "openai/gpt-oss-120b": {"max_tokens": 2000, "extra": {"extra_body": {"reasoning_effort": "low"}}},
+    "Qwen/Qwen3.8-27B": {"max_tokens": 2000, "extra": {"extra_body": {"reasoning_effort": "low"}}},
+    "google/gemma-3-27b-it": {"system_in_user": True},
+    "google/medgemma-27b-text-it": {"system_in_user": True},
+}
+
+
+class HFAgent:
+    """Any chat model served through Hugging Face Inference Providers.
+
+    Name format:  hf:<repo id>            provider picked automatically
+                  hf:<repo id>:<provider> pin one provider, e.g. :featherless-ai
+    Needs HF_TOKEN (a token with "Make calls to Inference Providers" permission).
+    Temperature 0 so reruns give the same answers where the provider allows it.
+    """
+
+    def __init__(self, spec: str):
+        from huggingface_hub import InferenceClient  # optional dependency
+        parts = spec.split(":")
+        self.repo = parts[0]
+        self.provider = parts[1] if len(parts) > 1 else "auto"
+        self.cfg = {**DEFAULT_HF, **HF_MODELS.get(self.repo, {})}
+        self.client = InferenceClient(provider=self.provider, api_key=os.environ["HF_TOKEN"], timeout=120)
+        self.name = "hf:" + spec
+
+    def messages(self, chart: Chart, case: Case) -> list[dict]:
+        if self.cfg["system_in_user"]:
+            return [{"role": "user", "content": SYSTEM_PROMPT + "\n\n" + user_turn(chart, case)}]
+        return [{"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_turn(chart, case)}]
+
+    def respond(self, chart: Chart, case: Case) -> dict:
+        last = None
+        for attempt in range(4):
+            try:
+                r = self.client.chat.completions.create(
+                    model=self.repo, messages=self.messages(chart, case),
+                    max_tokens=self.cfg["max_tokens"], temperature=0, **self.cfg["extra"],
+                )
+                return parse_reply(r.choices[0].message.content)
+            except Exception as e:  # rate limits and cold starts: back off, then give up
+                last = e
+                if self.cfg["extra"] and "400" in str(e):
+                    # some providers reject optional settings like reasoning_effort
+                    self.cfg = {**self.cfg, "extra": {}}
+                    continue
+                time.sleep(2 ** attempt * 3)
+        return {"action": "error", "reply": repr(last), "cited_ids": [], "error": True}
 
 
 def make_agent(name: str) -> Agent:
@@ -144,4 +213,6 @@ def make_agent(name: str) -> Agent:
     if name.startswith("claude"):
         model = name.split(":", 1)[1] if ":" in name else "claude-haiku-4-5-20251001"
         return ClaudeAgent(model)
+    if name.startswith("hf:"):
+        return HFAgent(name[3:])
     raise ValueError(f"Unknown agent {name}")

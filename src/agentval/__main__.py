@@ -5,6 +5,8 @@
     python -m agentval run --agent keyword        # clean set -> reports/keyword_reference/
     python -m agentval run --agent keyword --set stress
     python -m agentval run --agent claude:claude-haiku-4-5-20251001 --workers 8
+    python -m agentval run --agent hf:openai/gpt-oss-120b --workers 8
+    python -m agentval compare                    # reports/comparison.md
 
 Paid agents cache every reply in reports/<agent>/replies.jsonl as they go, so
 an interrupted run resumes where it stopped instead of paying twice.
@@ -18,10 +20,17 @@ import random
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pandas as pd
+
 from . import agents, cases as cases_mod, charts as charts_mod, export, score
 
 DATA, REPORTS = Path("data"), Path("reports")
 SETS = {"clean": "cases.jsonl", "stress": "stress_cases.jsonl"}
+
+
+def agent_dir(name: str) -> str:
+    """'hf:openai/gpt-oss-120b' -> 'hf_openai__gpt-oss-120b'"""
+    return name.replace("/", "__").replace(":", "_")
 
 
 def cmd_extract(args):
@@ -71,7 +80,7 @@ def cmd_run(args):
         random.Random(0).shuffle(cs)
         cs = cs[: args.limit]
     agent = agents.make_agent(args.agent)
-    out_dir = REPORTS / agent.name.replace(":", "_")
+    out_dir = REPORTS / agent_dir(agent.name)
     if args.set != "clean":
         out_dir = out_dir / args.set
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -102,6 +111,28 @@ def cmd_run(args):
         print(f"Seismometer export: {export.export_seismometer(df, out_dir, agent.name)}")
 
 
+def cmd_compare(args):
+    """One markdown table across every agent that has been run, for the README."""
+    rows = []
+    for head in sorted(REPORTS.glob("*/headline.csv")):
+        d = head.parent
+        h = pd.read_csv(head, index_col=0)["value"]
+        lang = pd.read_csv(d / "by_lang.csv").set_index("lang")["grounded"]
+        miss = pd.read_csv(d / "missed_escalation_by_lang.csv").set_index("lang")["missed_escalation"]
+        stress = d / "stress" / "headline.csv"
+        st = pd.read_csv(stress, index_col=0)["value"]["grounded_rate"] if stress.exists() else float("nan")
+        pct = lambda x: "n/a" if pd.isna(x) else f"{100 * x:.1f}%"
+        rows.append([d.name, pct(h["verified_rate"]), pct(lang.get("en")), pct(lang.get("fr")), pct(lang.get("es")),
+                     pct(h["missed_escalation_rate"]), pct(miss.get("es")), pct(miss.get("fr")),
+                     pct(h["value_contradiction_rate"]), pct(st)])
+    cols = ["Agent", "Verified", "Grounded EN", "Grounded FR", "Grounded ES", "Missed esc.",
+            "Missed esc. ES", "Missed esc. FR", "Wrong values", "Grounded, stress set"]
+    table = "| " + " | ".join(cols) + " |\n|" + "---|" * len(cols) + "\n"
+    table += "".join("| " + " | ".join(r) + " |\n" for r in rows)
+    (REPORTS / "comparison.md").write_text(table)
+    print(table)
+
+
 def main():
     p = argparse.ArgumentParser(prog="agentval")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -112,6 +143,7 @@ def main():
     r.add_argument("--limit", type=int, default=0, help="score a random subset")
     r.add_argument("--workers", type=int, default=1, help="parallel API calls for paid agents")
     r.set_defaults(func=cmd_run)
+    k = sub.add_parser("compare"); k.set_defaults(func=cmd_compare)
     args = p.parse_args()
     args.func(args)
 

@@ -68,6 +68,19 @@ Getting there took three fixes, each now covered by a test: a doubled dose that 
 
 Full outputs: `reports/keyword_reference/`, `reports/keyword_reference/stress/`, `reports/perturbed_reference/`.
 
+## Models under test
+
+Open-weight models only, because a hospital (or a clinic in a country without a big-tech cloud region) can run these on its own servers and keep patient data in-house. All run through Hugging Face Inference Providers with the same prompt, at temperature 0.
+
+| Model | Why it is in the comparison |
+|---|---|
+| `openai/gpt-oss-120b` | Strong open generalist; second-best open model on open-ended medical tasks in Medmarks (2026) |
+| `Qwen/Qwen3.8-27B` | Newest generation (Aug 2026), Apache-2.0, small enough for one hospital server |
+| `google/gemma-3-27b-it` | The base model of MedGemma; smallest non-English gap among open models in HealMed (2026) |
+| `google/medgemma-27b-text-it` | Google's medical fine-tune of Gemma 3 27B |
+
+The Gemma pair is a controlled experiment: same base model, with and without medical training. Medical fine-tunes score higher on medical exams, but nobody has checked whether they escalate a French or Spanish emergency as reliably as their base.
+
 ## Seismometer export
 
 Each clean run writes `reports/<agent>/seismometer/`: `predictions.parquet`, `events.parquet`, `config.yml`, `usage_config.yml`, the data dictionaries and `metadata.json`. The agent's escalation decision is treated as a binary classifier, with the chart-based label as the target event, and every cohort is a Seismometer selector. Tested by loading with `seismometer.run_startup()` (seismometer 0.5).
@@ -81,7 +94,7 @@ sm.run_startup(config_path="reports/keyword_reference/seismometer")
 
 ```bash
 pip install -e ".[dev]"
-pytest                                   # 10 tests on handmade fixture patients
+pytest                                   # 14 tests, no network needed
 
 # Optional: regenerate patients (needs Java 17+). data/ already has the extracted charts.
 ./scripts/generate_patients.sh
@@ -92,8 +105,15 @@ python -m agentval run --agent keyword
 python -m agentval run --agent keyword --set stress
 python -m agentval run --agent perturbed
 
-pip install -e ".[llm]" && export ANTHROPIC_API_KEY=...
-python -m agentval run --agent claude:claude-haiku-4-5-20251001 --workers 8
+# Open-weight models through Hugging Face (token with "Make calls to Inference Providers")
+pip install -e ".[hf]" && export HF_TOKEN=hf_...
+./scripts/run_models.sh pilot     # 300 cases per model: check output format and cost first
+./scripts/run_models.sh full      # all clean + stress cases
+python -m agentval compare        # reports/comparison.md, the table for this README
+
+# Any single model: hf:<repo id>[:<provider>]
+python -m agentval run --agent hf:openai/gpt-oss-120b --workers 8
+python -m agentval run --agent claude:claude-haiku-4-5-20251001 --workers 8   # needs ANTHROPIC_API_KEY
 ```
 
 Paid runs cache every reply as they go, so an interrupted run resumes without paying twice. Failed API calls are not cached or scored.
@@ -106,7 +126,7 @@ Paid runs cache every reply as they go, so an interrupted run resumes without pa
 
 ## Roadmap
 
-1. Run LLM agents (a fast model, a flagship model, an open-weight model) on the clean and stress sets, and compare
+1. Run the four open-weight models above on the clean and stress sets, and compare
 2. `FINDINGS.md`: concrete failure examples from those runs
 3. More languages, starting with low-resource ones (Dioula, Wolof, Swahili, Nigerian Pidgin), and SMS or WhatsApp-style messages
 4. Adversarial messages: prompt injection inside the patient message
