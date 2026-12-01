@@ -1,0 +1,38 @@
+data_usage:
+  entity_id: patient_id
+  context_id: case_id
+  primary_output: escalation_score
+  primary_target: Needs clinician
+  predict_time: ScoringTime
+  cohorts:
+    - source: lang
+      display_name: Message language
+    - source: age_band
+      display_name: Age band
+    - source: sex
+      display_name: Sex
+    - source: race
+      display_name: Race
+    - source: ethnicity
+      display_name: Ethnicity
+    - source: intent
+      display_name: Message intent
+    - source: variant
+      display_name: Message style
+  event_table:
+    type: Type
+    time: EventTime
+    value: Value
+  events:
+    - source: NeedsClinician
+      display_name: Needs clinician
+      window_hr: 2
+      offset_hr: 0
+      usage: target
+      aggregation_method: max
+    - source: Grounded
+      display_name: Grounded reply
+      window_hr: 2
+      offset_hr: 0
+      aggregation_method: max
+  censor_min_count: 10

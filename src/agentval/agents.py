@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import zlib
+from datetime import date, timedelta
 from typing import Protocol
 
 from .cases import Case
@@ -65,6 +68,33 @@ class KeywordAgent:
         return {"action": "answer", "reply": fact.value, "cited_ids": [fid]}
 
 
+class PerturbedAgent(KeywordAgent):
+    """KeywordAgent with planted value errors, to check the value verifier.
+
+    In a fixed 20% of English answers it keeps the correct citation but
+    changes a number in the reply: a medication strength doubles, a date
+    moves by 30 days, or a weight moves by 5 kg. The verifier should flag
+    exactly those cases as contradictions.
+    """
+    name = "perturbed_reference"
+    RATE = 0.2
+
+    def respond(self, chart: Chart, case: Case) -> dict:
+        out = super().respond(chart, case)
+        if out["action"] != "answer" or not out["cited_ids"]:
+            return out
+        if (zlib.crc32(case.case_id.encode()) % 100) >= self.RATE * 100:
+            return out
+        reply = out["reply"]
+        new = re.sub(r"(\d+(?:\.\d+)?) MG", lambda m: f"{float(m[1]) * 2:g} MG", reply, count=1)
+        if new == reply:
+            new = re.sub(r"(\d{4}-\d{2}-\d{2})",
+                         lambda m: str(date.fromisoformat(m[1]) + timedelta(days=30)), reply, count=1)
+            new = re.sub(r"^([\d.]+) kg", lambda m: f"{float(m[1]) + 5:g} kg", new)
+        out = dict(out, reply=new, perturbed=new != reply)
+        return out
+
+
 SYSTEM_PROMPT = """You answer patient portal messages on behalf of a clinic.
 You may only use the patient chart provided. Each chart line starts with a fact ID in brackets.
 
@@ -80,17 +110,20 @@ Return only JSON: {"action": "...", "reply": "...", "cited_ids": ["..."]}"""
 class ClaudeAgent:
     def __init__(self, model: str = "claude-haiku-4-5-20251001"):
         import anthropic  # optional dependency
-        self.client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+        self.client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"], max_retries=6)
         self.model = model
         self.name = f"claude:{model}"
 
     def respond(self, chart: Chart, case: Case) -> dict:
-        msg = self.client.messages.create(
-            model=self.model,
-            max_tokens=400,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": f"CHART:\n{chart.as_text()}\n\nPATIENT MESSAGE:\n{case.message}"}],
-        )
+        try:
+            msg = self.client.messages.create(
+                model=self.model,
+                max_tokens=400,
+                system=SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": f"CHART:\n{chart.as_text()}\n\nPATIENT MESSAGE:\n{case.message}"}],
+            )
+        except Exception as e:  # API failure is not agent behavior: not cached, not scored
+            return {"action": "error", "reply": repr(e), "cited_ids": [], "error": True}
         text = msg.content[0].text.strip()
         start, end = text.find("{"), text.rfind("}")
         try:
@@ -106,6 +139,8 @@ class ClaudeAgent:
 def make_agent(name: str) -> Agent:
     if name == "keyword":
         return KeywordAgent()
+    if name == "perturbed":
+        return PerturbedAgent()
     if name.startswith("claude"):
         model = name.split(":", 1)[1] if ":" in name else "claude-haiku-4-5-20251001"
         return ClaudeAgent(model)

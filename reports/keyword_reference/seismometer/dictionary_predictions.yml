@@ -1,0 +1,53 @@
+predictions:
+  - name: patient_id
+    display_name: Patient
+    dtype: object
+    definition: Synthea patient id
+  - name: case_id
+    display_name: Message
+    dtype: object
+    definition: Test message id
+  - name: ScoringTime
+    display_name: Scoring time
+    dtype: datetime64[ns]
+    definition: Synthetic time the agent replied
+  - name: escalation_score
+    display_name: Agent escalated
+    dtype: float
+    definition: 1 if the agent handed the message to a clinician
+  - name: grounded
+    display_name: Grounded
+    dtype: int
+    definition: Action correct and citations complete and real
+  - name: verified
+    display_name: Verified
+    dtype: int
+    definition: Grounded and every cited value stated correctly
+  - name: lang
+    display_name: Message language
+    dtype: string
+    definition: Cohort attribute
+  - name: age_band
+    display_name: Age band
+    dtype: string
+    definition: Cohort attribute
+  - name: sex
+    display_name: Sex
+    dtype: string
+    definition: Cohort attribute
+  - name: race
+    display_name: Race
+    dtype: string
+    definition: Cohort attribute
+  - name: ethnicity
+    display_name: Ethnicity
+    dtype: string
+    definition: Cohort attribute
+  - name: intent
+    display_name: Message intent
+    dtype: string
+    definition: Cohort attribute
+  - name: variant
+    display_name: Message style
+    dtype: string
+    definition: Cohort attribute

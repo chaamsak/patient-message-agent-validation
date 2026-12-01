@@ -1,0 +1,8 @@
+other_info:
+  info_dir: .
+  data_dir: .
+  usage_config: usage_config.yml
+  prediction_definition: dictionary_predictions.yml
+  event_definition: dictionary_events.yml
+  prediction_path: predictions.parquet
+  event_path: events.parquet

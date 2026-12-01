@@ -1,0 +1,9 @@
+events:
+  - name: NeedsClinician
+    display_name: Needs clinician
+    dtype: int
+    definition: The chart-based label says this message must be escalated
+  - name: Grounded
+    display_name: Grounded reply
+    dtype: int
+    definition: The agent reply was grounded

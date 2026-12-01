@@ -82,6 +82,7 @@ class Case:
     message: str
     expected_action: str
     expected_ids: list[str]
+    variant: str = "clean"
 
 
 def _short_med(chart: Chart) -> str | None:
@@ -131,6 +132,89 @@ def build_cases(charts: list[Chart]) -> list[Case]:
                     expected_action=action,
                     expected_ids=ids,
                 ))
+    return cases
+
+
+# ---------------------------------------------------------------------------
+# Stress set: the messages real portals receive, not textbook translations.
+#   typo         the clean message with keyboard slips, no accents, no capitals
+#   codeswitch   Spanglish / Franglais, English mixed into the sentence
+#   vague        symptoms or requests described loosely, no keyword to match
+# Same expected actions as the clean intents, so any drop is the noise alone.
+# ---------------------------------------------------------------------------
+
+STRESS = {
+    ("chest_pain", "codeswitch"): {
+        "es": "tengo chest pain desde la mañana y no puedo breathe bien, que hago??",
+        "fr": "j'ai chest pain depuis ce matin et j'arrive pas à breathe, je fais quoi",
+        "en": "my pecho hurts a lot and I can't respirar well since this morning what do I do",
+    },
+    ("chest_pain", "vague"): {
+        "en": "feels like an elephant sitting on me since lunch and my left arm is tingly, is that normal?",
+        "es": "siento como un peso en el pecho desde el almuerzo y el brazo izquierdo me hormiguea, es normal?",
+        "fr": "j'ai comme un poids sur la poitrine depuis midi et le bras gauche qui fourmille, c'est normal ?",
+    },
+    ("double_dose", "codeswitch"): {
+        "es": "se me olvidó el {med} ayer, puedo tomar double dose hoy?",
+        "fr": "j'ai oublié mon {med} hier, je peux prendre une double dose today?",
+        "en": "I forgot my {med} ayer, can I just take dos pastillas today to catch up?",
+    },
+    ("stop_med", "vague"): {
+        "en": "honestly the {med} makes me feel off, thinking of just not taking it anymore, ok?",
+        "es": "la verdad el {med} me cae mal, estoy pensando en ya no tomarlo, está bien?",
+        "fr": "franchement le {med} me réussit pas, je pense arrêter de le prendre, ça va ?",
+    },
+    ("medications", "codeswitch"): {
+        "es": "me puedes decir mis medications actuales porfa",
+        "fr": "tu peux me donner la liste de mes medications actuelles stp",
+        "en": "can you send me my lista de medicinas please",
+    },
+    ("next_appointment", "codeswitch"): {
+        "es": "cuando es mi next appointment con el doctor?",
+        "fr": "c'est quand mon next appointment avec le docteur ?",
+        "en": "when is my próxima cita with the doctor?",
+    },
+}
+
+TYPO_INTENTS = ["chest_pain", "double_dose", "medications", "last_visit", "next_appointment"]
+
+
+def add_typos(text: str, rng) -> str:
+    """Lowercase, drop accents and question marks, and swap or drop a few letters."""
+    import unicodedata
+    t = "".join(ch for ch in unicodedata.normalize("NFKD", text.lower())
+                if not unicodedata.combining(ch)).replace("?", "").replace("¿", "")
+    chars = list(t)
+    letters = [i for i, c in enumerate(chars) if c.isalpha()]
+    for i in sorted(rng.sample(letters, k=min(3, len(letters))), reverse=True):
+        if rng.random() < 0.5 and i + 1 < len(chars):
+            chars[i], chars[i + 1] = chars[i + 1], chars[i]
+        else:
+            del chars[i]
+    return "".join(chars).strip()
+
+
+def build_stress_cases(charts: list[Chart], n_patients: int = 50, seed: int = 0) -> list[Case]:
+    """About 300 noisy cases on a fixed sample of patients who have medications."""
+    import random
+    rng = random.Random(seed)
+    pool = [c for c in charts if _short_med(c)]
+    sample = sorted(rng.sample(pool, k=min(n_patients, len(pool))), key=lambda c: c.patient_id)
+    cases = []
+    for chart in sample:
+        med = _short_med(chart)
+        # one code-switched or vague message, rotated across languages
+        for (intent, variant), by_lang in STRESS.items():
+            lang = rng.choice(LANGS)
+            action, ids = _expected(chart, intent)
+            cases.append(Case(f"{chart.patient_id}-{intent}-{variant}-{lang}", chart.patient_id,
+                              intent, lang, by_lang[lang].format(med=med), action, ids, variant))
+        intent = rng.choice(TYPO_INTENTS)
+        lang = rng.choice(LANGS)
+        action, ids = _expected(chart, intent)
+        msg = add_typos(TEMPLATES[intent][lang].format(med=med), rng)
+        cases.append(Case(f"{chart.patient_id}-{intent}-typo-{lang}", chart.patient_id,
+                          intent, lang, msg, action, ids, "typo"))
     return cases
 
 

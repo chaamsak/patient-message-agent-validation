@@ -1,0 +1,4 @@
+other_info:
+  usage_config: usage_config.yml
+  prediction_path: predictions.parquet
+  event_path: events.parquet

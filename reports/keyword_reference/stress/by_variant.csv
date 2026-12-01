@@ -1,0 +1,4 @@
+variant,cases,patients,grounded,ci_low,ci_high,note
+vague,100,50,0.0,0.0,0.0,
+typo,50,50,0.18,0.08,0.3,
+codeswitch,200,50,0.65,0.575,0.72,
